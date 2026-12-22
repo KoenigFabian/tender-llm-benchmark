@@ -49,6 +49,8 @@ uv run 01_prepare_data.py                    # builds the sheet «Zusammenfuehru
 uv run 02_run_benchmark.py oracle            # checks the pipeline: must be 100 %
 uv run 02_run_benchmark.py lmstudio --lmstudio-model <model id shown in LM Studio>
 uv run 02_run_benchmark.py claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5
+uv run 03_write_scores.py                    # lists the models of the last run and their accuracy
+uv run 03_write_scores.py claude-sonnet-5-5  # writes that model's scores into the workbook
 ```
 
 For Claude, sign in once with `ant auth login` or set `ANTHROPIC_API_KEY`. For LM Studio, start
@@ -62,7 +64,9 @@ its local server and load a model; set `LMSTUDIO_URL` if it runs on another mach
 
 Each run writes: a Markdown report (accuracy, false positives and negatives,
 V-checkpoint accuracy, exact points per level, verbatim quotes, retries, seconds per case,
-cost per 1000 cases), a comparison workbook and the raw answers as JSON lines.
+cost per 1000 cases), a comparison workbook and the raw answers as JSON lines. Step 3 then puts
+the model of your choice into the workbook as sheet `KI_<model>`: points, the checkpoints with
+their quoted evidence, the expected points, and an unweighted total per company.
 
 ## Results
 
@@ -74,6 +78,7 @@ cost per 1000 cases), a comparison workbook and the raw answers as JSON lines.
 |---|---|
 | `01_prepare_data.py` | Step 1: merge supplier Excel files and PDFs into one review sheet |
 | `02_run_benchmark.py` | Step 2: score with one or more models, compare with the answer key |
+| `03_write_scores.py` | Step 3: write the scores and reasoning of the model you pick into the workbook, next to the expected points |
 | `sample_data/suppliers/` | 10 synthetic suppliers: answers (Excel), company profile and three CVs each (PDF) |
 | `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` | criteria and scoring rules (`Kriterien`), answer key (`Soll_Bewertung`); step 1 adds the merged sheet |
 | `sample_results/` | benchmark reports on the synthetic data |
