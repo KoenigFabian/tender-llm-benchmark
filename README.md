@@ -19,6 +19,9 @@ sample_data/suppliers/*.xlsx, *.pdf ►  01_prepare_data.py  ──►  sheet «
                                          models check checkpoints,
                                          code computes points,
                                          compare with answer key  ──►  sample_results/
+                                                                          │
+                                         03_write_scores.py   ◄───────────┘
+                                         chosen model's scores ──►  sheet «KI_<model>»
 ```
 
 Design choices:
@@ -47,8 +50,8 @@ Requirements: [uv](https://docs.astral.sh/uv/) and, for the scanned CV, Tesserac
 ```bash
 uv run 01_prepare_data.py                    # builds the sheet «Zusammenfuehrung»
 uv run 02_run_benchmark.py oracle            # checks the pipeline: must be 100 %
-uv run 02_run_benchmark.py lmstudio --lmstudio-model <model id shown in LM Studio>
-uv run 02_run_benchmark.py claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5
+uv run 02_run_benchmark.py lmstudio claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5 \
+    --lmstudio-model <model id shown in LM Studio>   # all models in one report
 uv run 03_write_scores.py                    # lists the models of the last run and their accuracy
 uv run 03_write_scores.py claude-sonnet-5-5  # writes that model's scores into the workbook
 ```
@@ -59,14 +62,28 @@ its local server and load a model; set `LMSTUDIO_URL` if it runs on another mach
 **Real data stays out of the repository.** The scripts read `sample_data/` and write to
 `sample_results/` by default. For a real tender, keep the files elsewhere and run
 `uv run 01_prepare_data.py --data /path/to/tender` and
-`uv run 02_run_benchmark.py <backends> --data /path/to/tender --results /path/to/results`.
+`uv run 02_run_benchmark.py <backends> --data /path/to/tender --results /path/to/results`, then
+`uv run 03_write_scores.py <model> --data /path/to/tender --results /path/to/results`.
 `.gitignore` also blocks `data/` and `results/`, so nothing real is committed by accident.
 
-Each run writes: a Markdown report (accuracy, false positives and negatives,
+Each benchmark run writes, for all models named in it: a Markdown report (accuracy, false positives and negatives,
 V-checkpoint accuracy, exact points per level, verbatim quotes, retries, seconds per case,
 cost per 1000 cases), a comparison workbook and the raw answers as JSON lines. Step 3 then puts
 the model of your choice into the workbook as sheet `KI_<model>`: points, the checkpoints with
 their quoted evidence, the expected points, and an unweighted total per company.
+
+## What each step produces
+
+| Step | Writes | What you see in it |
+|---|---|---|
+| `01_prepare_data.py` | sheet `Zusammenfuehrung` in `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` (replaced on every run) | One row per criterion (index, question, scoring logic). Per company four columns: expected points and reason (looked up from `Soll_Bewertung`), the supplier's answer from its Excel file, and the text of the company profile or of the CV of the person offered at that level (OCR for scans). Rows 4.1–4.3 hold the Excel formula that scores the head counts. |
+| `02_run_benchmark.py` | `sample_results/<date>_report.md` | Summary table with one row per model: checkpoints correct, false positives and negatives, V-checkpoint accuracy, exact points, mean deviation, verbatim quotes, failures, retries, seconds per case, cost and cost per 1000 cases. Then exact points per area (company, reference, S2, S3, S4) and a list of every case where a model disagreed with the answer key, with its quote. |
+| | `sample_results/<date>_vergleich.xlsx` | One row per company and criterion: expected points, then one column per model. Red cells are mismatches. |
+| | `sample_results/<date>_details.jsonl` | The raw answer of every model for every case: each checkpoint (expected, model), the quote and whether it is really in the text, tokens, seconds, which model answered. Step 3 reads this file. |
+| `03_write_scores.py` | sheet `KI_<model>` in the same workbook (one per model, replaced when run again) | Laid out like `Zusammenfuehrung`. Per company: the model's points (red where they differ from the answer key, yellow for formula rows), its reasoning (each checkpoint met or not, with the quoted evidence), the expected points, and an unweighted total per company in the last row. |
+
+The workbook starts with two sheets only: `Kriterien` (criteria, checkpoints, scoring rules,
+who scores each row) and `Soll_Bewertung` (the answer key). Step 2 never changes the workbook.
 
 ## Results
 
