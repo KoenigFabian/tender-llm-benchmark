@@ -31,14 +31,16 @@ accuracy of the V checkpoints (does the model see the difference between S2, S3 
 verbatim quotes, failures and retries, seconds per case, tokens and cost.
 
 Settings (paths, LM Studio address and model, Claude key, effort) come from config.toml, which is
-not committed; see config.example.toml. Without it: sample_data/, sample_results/, LM Studio on
-localhost, and Claude credentials from `ant auth login` or ANTHROPIC_API_KEY.
+not committed; see config.example.toml. Without it: sample_data/, sample_source/Testdaten.xlsx,
+sample_results/, LM Studio on localhost, and Claude credentials from `ant auth login` or
+ANTHROPIC_API_KEY.
 
 Run:
   uv run 02_run_benchmark.py oracle
   uv run 02_run_benchmark.py lmstudio --lmstudio-model google/gemma-3-27b
   uv run 02_run_benchmark.py claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5
-Options: --effort (Claude), --workers (parallel Claude requests), --only "Talwerk Consulting AG"
+Options: --effort (Claude), --workers (parallel Claude requests), --only "Talwerk Consulting AG",
+         --data, --kriterien, --results
 """
 
 import argparse
@@ -333,7 +335,7 @@ def models_line(args):
 
 def write_report(rows, summaries, stamp, args):
     lines = [f"# Benchmark, {stamp}", "",
-             f"Data: {WORKBOOK.name} (synthetic). Models: {models_line(args)}. "
+             f"Data: {WORKBOOK.name}. Models: {models_line(args)}. "
              "Headline numbers leave out cases marked «unsicher» in the answer key.", "",
              "| Backend | Checkpoints correct | False pos. | False neg. | V checkpoints | Points exact | "
              "Mean abs. error | Quotes verbatim | Failed | Retries | s/case (median) | Cost USD | per 1000 cases |",

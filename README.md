@@ -59,7 +59,7 @@ turns it into `sample_data/`:
 The data was made in three steps:
 
 1. **Plan first.** For each supplier and criterion, the checkpoints to be met were decided
-   first, for example Talwerk, S3, criterion A: `Z1=ja E1=ja E2=nein V1=ja`. The suppliers
+   first, for example Talwerk, S2, criterion B: `Z1=ja E1=ja E2=nein` (7 points). The suppliers
    differ on purpose: Brunner is weak, Nordstern and Talwerk are strong, Grauholz's S3 CV is a
    scan, Lémanis and Ceresio answer in French and Italian.
 2. **Then the text.** Answers, company profiles and CVs were written so that exactly those
@@ -98,8 +98,8 @@ Every value is optional; a command-line option overrides it. For Claude, the sim
 uv run 00_create_sample_data.py              # only to rebuild sample_data/ from sample_source/
 uv run 01_prepare_data.py                    # writes Zusammenfuehrung.xlsx
 uv run 02_run_benchmark.py oracle            # checks the pipeline: must be 100 %
-uv run 02_run_benchmark.py oracle lmstudio claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5   # all in one report
-uv run 02_run_benchmark.py lmstudio --lmstudio-model <name>   # later: another local model, own report
+uv run 02_run_benchmark.py oracle lmstudio claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5   # all in one benchmark workbook
+uv run 02_run_benchmark.py lmstudio --lmstudio-model <name>   # later: another local model, own workbook
 ```
 
 For LM Studio, load a model with at least 16k context and start its server.

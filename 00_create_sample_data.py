@@ -9,7 +9,7 @@ For a real tender, skip this step: the suppliers' files take the place of its ou
 
 Reads
   sample_source/Testdaten.xlsx
-      «Kriterien»   criteria, checkpoints, scoring rules (copied unchanged to the workbook)
+      «Kriterien»   criteria, checkpoints, scoring rules (steps 1 and 2 read them here too)
       «Anbieter»    per supplier: name, town, title of the company profile, the persons
                     offered for S2/S3/S4, and which level's CV is delivered as a scan
       «Antworten»   per supplier and index: the answer in the supplier's Excel; «Unsicher» = ja
