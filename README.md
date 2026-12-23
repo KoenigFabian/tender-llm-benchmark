@@ -8,6 +8,13 @@ does it see the difference between a junior, a senior and a lead profile?**
 It compares a local model (served by LM Studio) with Claude models on the same synthetic
 tender. All data is synthetic, and the answer key is known for every checkpoint.
 
+**Why this comparison.** Supplier offers are confidential, so a public body's first choice is a
+model that runs on its own hardware. The question this benchmark answers with numbers: how much
+accuracy and how much trustworthy evidence does that cost compared with a cloud model, and what
+would the cloud model cost per tender? The model only prepares the evaluation; the scoring
+decision stays with the evaluation team, which is why every point must come with a quote that
+can be checked.
+
 ## How it works
 
 ```
@@ -45,7 +52,9 @@ Design choices:
 ## Run it
 
 Requirements: [uv](https://docs.astral.sh/uv/) and, for the scanned CV, Tesseract
-(`brew install tesseract tesseract-lang`).
+(macOS: `brew install tesseract tesseract-lang`; Linux/WSL:
+`sudo apt install tesseract-ocr tesseract-ocr-deu`).
+Without it, step 1 warns and the scanned CV stays empty.
 
 Settings live in `config.toml`, which is in `.gitignore` and never committed:
 
@@ -60,7 +69,8 @@ Every value is optional; a command-line option overrides it. For Claude, the sim
 ```bash
 uv run 01_prepare_data.py                    # builds the sheet «Zusammenfuehrung»
 uv run 02_run_benchmark.py oracle            # checks the pipeline: must be 100 %
-uv run 02_run_benchmark.py lmstudio claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5   # all in one report
+uv run 02_run_benchmark.py oracle lmstudio claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5   # all in one report
+uv run 02_run_benchmark.py lmstudio --lmstudio-model <name>   # later: another local model, own report
 uv run 03_write_scores.py                    # lists the models of the last run and their accuracy
 uv run 03_write_scores.py claude-sonnet-5-5  # writes that model's scores into the workbook
 ```
@@ -82,8 +92,15 @@ their quoted evidence, the expected points, and an unweighted total per company.
 
 The workbook `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` starts with two sheets:
 `Kriterien` (criteria, checkpoints, scoring rules, and whether a row is scored by a model or by
-an Excel formula) and `Soll_Bewertung` (the answer key: the correct points and reasons per
-supplier and criterion, written together with the synthetic data).
+an Excel formula) and `Soll_Bewertung` (the answer key: per supplier and criterion, which checkpoints are met, the
+resulting points and the reason).
+
+How the answer key was made: for every supplier and criterion the checkpoints to be met were
+decided first, then the answers, profiles and CVs were written to match, and the points were
+computed from the checkpoints with the same rule the benchmark uses. The key was written by the
+same author as the data and has not been reviewed independently; two cases that are open to
+interpretation are marked «unsicher» and left out of the headline numbers. Where every model
+disagrees with the key, read the case: the text may be ambiguous.
 
 ### Step 1 – `01_prepare_data.py`
 
@@ -141,8 +158,8 @@ model, replaced when run again):
 |---|---|
 | `01_prepare_data.py` | Step 1: merge supplier Excel files and PDFs into one review sheet |
 | `02_run_benchmark.py` | Step 2: score with one or more models, compare with the answer key |
-| `settings.py`, `config.example.toml` | reads your local `config.toml` (not committed); the example shows every setting |
 | `03_write_scores.py` | Step 3: write the scores and reasoning of the model you pick into the workbook, next to the expected points |
+| `settings.py`, `config.example.toml` | reads your local `config.toml` (not committed); the example shows every setting |
 | `sample_data/suppliers/` | 10 synthetic suppliers: answers (Excel), company profile and three CVs each (PDF) |
 | `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` | criteria and scoring rules (`Kriterien`), answer key (`Soll_Bewertung`); step 1 adds the merged sheet |
 | `sample_results/` | benchmark reports on the synthetic data |

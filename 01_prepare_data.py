@@ -24,7 +24,8 @@ Writes the sheet «Zusammenfuehrung» into the same workbook (replaced on every 
   this company's answer cell of index 4.1. Counting and thresholds stay in Excel; only rows that
   need reading go to a model (step 2).
 - PDF pages without a text layer (scans) are read with OCR. This needs Tesseract:
-  brew install tesseract tesseract-lang
+  brew install tesseract tesseract-lang                        (macOS)
+  sudo apt install tesseract-ocr tesseract-ocr-deu   (Linux/WSL)
 
 <data> is sample_data/ (the synthetic tender in this repo) unless config.toml or --data says
 otherwise. Keep real tender data outside the repository.
@@ -120,7 +121,7 @@ def pdf_text(path: Path):
     if ocr_seiten:
         note.append(f"OCR auf Seite {', '.join(map(str, ocr_seiten))}")
     if leer:
-        note.append(f"OHNE TEXT: Seite {', '.join(map(str, leer))} (Tesseract fehlt: brew install tesseract tesseract-lang)")
+        note.append(f"OHNE TEXT: Seite {', '.join(map(str, leer))} (Tesseract fehlt, siehe Docstring)")
     return "\n".join(teile), "; ".join(note)
 
 
@@ -262,6 +263,11 @@ def main():
     wb.calculation.fullCalcOnLoad = True   # Excel calculates the look-ups when the file is opened
     wb.save(WORKBOOK)
     print(f"\nWritten: sheet «{SHEET_OUT}» in {WORKBOOK.name} ({len(suppliers)} Anbieter, {len(kriterien)} Kriterien)")
+    ohne_text = [p.name for p, (_, note) in cache.items() if "OHNE TEXT" in note]
+    if ohne_text:
+        print("\nWARNING: no text read from " + ", ".join(ohne_text)
+              + ". Install Tesseract (see the top of this script) and run again,"
+              " otherwise the models score these CVs as empty.")
 
 
 if __name__ == "__main__":
