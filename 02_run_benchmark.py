@@ -17,6 +17,15 @@ Backends
   claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5
   oracle              answers with the answer key; checks the pipeline and the scoring rules
 
+Writes to <results>/ (sample_results/ by default), named after the start time:
+  <date>_Benchmark.xlsx   the whole run in one workbook:
+                          «Übersicht»  the figures per model and exact points per area
+                          «Vergleich»  per supplier and criterion: Soll points and every model's points
+                          one sheet per model: points, reasoning with quotes, false positives and
+                          negatives marked, Soll points, total per supplier
+  <date>_report.md        the same figures as text, plus every case that differs (for the README)
+  <date>_details.jsonl    the raw answers of every model for every case
+
 Measured per backend: checkpoint accuracy, false positives and negatives, exact points,
 accuracy of the V checkpoints (does the model see the difference between S2, S3 and S4),
 verbatim quotes, failures and retries, seconds per case, tokens and cost.
@@ -45,10 +54,11 @@ from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 import settings
-from rules import parse_rule, points_for
+from rules import formula_points, parse_rule, points_for
 
 CONFIG = settings.load()
 WORKBOOK = KRITERIEN = SOLL = RESULTS_DIR = None   # set from --data, --kriterien and --results in main()
@@ -103,9 +113,12 @@ def load_cases(only):
     for f in (KRITERIEN, SOLL, WORKBOOK):
         if not f.exists():
             raise SystemExit(f"{f} not found. Run steps 0 and 1 first (or set the paths in config.toml).")
-    kriterien = []
+    kriterien, layout = [], {"rows": [], "firmen": [], "counts": {}, "soll": {}}
     for r in load_workbook(KRITERIEN, read_only=True)["Kriterien"].iter_rows(min_row=2, max_col=8, values_only=True):
-        if r[0] is None or str(r[4]).strip() != "KI":
+        if r[0] is None:
+            continue
+        layout["rows"].append((norm_nr(r[0]), r[2], str(r[4]).strip(), r[5] or ""))
+        if str(r[4]).strip() != "KI":
             continue
         logik = str(r[3])
         kriterien.append({
@@ -116,6 +129,8 @@ def load_cases(only):
         })
     key = {}
     for r in load_workbook(SOLL, read_only=True)["Soll_Bewertung"].iter_rows(min_row=2, values_only=True):
+        if r[0]:
+            layout["soll"][(r[0], norm_nr(r[1]))] = r[2]
         if r[0] and r[5]:
             key[(r[0], norm_nr(r[1]))] = {"punkte": r[2], "unsicher": r[4] == "ja",
                                           "pruefpunkte": {k: v == "ja" for k, v in (x.split("=") for x in r[5].split())}}
@@ -127,6 +142,11 @@ def load_cases(only):
         if not firma or (only and firma not in only):
             continue
         cell = lambda nr, off: str(ws.cell(row_of[nr], col + off).value or "").strip()
+        layout["firmen"].append(firma)
+        for nr in row_of:   # head counts for the rows scored by an Excel formula
+            v = ws.cell(row_of[nr], col + 2).value
+            if isinstance(v, (int, float)):
+                layout["counts"][(firma, nr)] = v
         for k in kriterien:
             antwort, beilage = cell(k["nr"], 2), cell(k["nr"], 3)
             if k["kontext"]:
@@ -137,7 +157,7 @@ def load_cases(only):
                 quellen = antwort + "\n" + beilage
             soll = key[(firma, k["nr"])]
             cases.append({"firma": firma, "krit": k, "text": text, "quellen": quellen, **soll})
-    return cases
+    return cases, layout
 
 
 # ---------- prompt and answer format ----------
@@ -343,25 +363,137 @@ def write_report(rows, summaries, stamp, args):
     return path
 
 
-def write_excel(rows, backends, stamp):
+HEAD = PatternFill("solid", fgColor="D9E1F2")
+RED = PatternFill("solid", fgColor="F8CBAD")
+YELLOW = PatternFill("solid", fgColor="FFF2CC")
+THIN = Side(style="thin", color="BFBFBF")
+BOX = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+WRAP = Alignment(wrap_text=True, vertical="top")
+SUMMARY_COLUMNS = [("Backend", "backend"), ("Checkpoints correct", "checkpoints"), ("False pos.", "fp"),
+                   ("False neg.", "fn"), ("V checkpoints", "v_checkpoints"), ("Points exact", "points_exact"),
+                   ("Mean abs. error", "points_mae"), ("Quotes verbatim", "quotes"), ("Failed", "failed"),
+                   ("Retries", "retried"), ("s/case (median)", "seconds"), ("Cost USD", "cost"),
+                   ("per 1000 cases", "cost_1000")]
+
+
+def header(ws, row):
+    for c in ws[row]:
+        c.font, c.fill, c.border, c.alignment = Font(bold=True), HEAD, BOX, WRAP
+
+
+def reasoning(r):
+    # one line per checkpoint, with the model's quote and what was wrong
+    if r["error"]:
+        return f"FEHLER: {r['error']}"
+    lines = []
+    for c in r["checkpoints"]:
+        beleg = c.get("beleg") or ""
+        line = f"{c['id']} erfüllt" + (f": «{beleg}»" if beleg and beleg != "–" else "") if c["ist"] else f"{c['id']} nicht erfüllt"
+        if c["ist"] and not c["soll"]:
+            line += "  → falsch positiv"
+        elif c["soll"] and not c["ist"]:
+            line += "  → falsch negativ"
+        if c["beleg_ok"] is False:
+            line += "  → Zitat nicht im Text"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def model_sheet(wb, backend, rows, layout):
+    # same rows as Zusammenfuehrung, per supplier: Punkte (KI) | Begründung (KI) | Punkte (Soll)
+    score = {(r["firma"], r["index"]): r for r in rows if r["backend"] == backend}
+    ws = wb.create_sheet(backend[:31])
+    ws.append(["Index", "Kriterium"])
+    ws.append(["", ""])
+    for i, firma in enumerate(layout["firmen"]):
+        first = 3 + 3 * i
+        ws.cell(1, first, firma)
+        ws.merge_cells(start_row=1, start_column=first, end_row=1, end_column=first + 2)
+        for j, (h, w) in enumerate(zip(["Punkte (KI)", "Begründung (KI)", "Punkte (Soll)"], [10, 60, 10])):
+            ws.cell(2, first + j, h)
+            ws.column_dimensions[get_column_letter(first + j)].width = w
+    ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 7, 40
+    last = 2 + len(layout["rows"])
+    for r_i, (nr, name, art, formel) in enumerate(layout["rows"], start=3):
+        ws.cell(r_i, 1, int(nr) if nr.isdigit() else nr)
+        ws.cell(r_i, 2, name)
+        for i, firma in enumerate(layout["firmen"]):
+            first = 3 + 3 * i
+            ws.cell(r_i, first + 2, layout["soll"].get((firma, nr), ""))
+            if art.lower().startswith("excel"):
+                ref = formel[formel.index("[") + 1:formel.index("]")]
+                n = layout["counts"].get((firma, ref), 0)
+                ws.cell(r_i, first, formula_points(formel, n)).fill = YELLOW
+                ws.cell(r_i, first + 1, f"Excel-Formel, keine KI: {n} Personen")
+            elif (firma, nr) in score:
+                s = score[(firma, nr)]
+                ws.cell(r_i, first, "Fehler" if s["error"] else s["points"])
+                ws.cell(r_i, first + 1, reasoning(s) + ("\n(unsicher, nicht in den Kennzahlen)" if s["unsicher"] else ""))
+                if s["error"] or s["points"] != s["points_expected"]:
+                    ws.cell(r_i, first).fill = RED
+            else:
+                ws.cell(r_i, first, "–")
+    ws.cell(last + 1, 2, "Total (ungewichtet)")
+    for i in range(len(layout["firmen"])):
+        for j in (0, 2):
+            col = get_column_letter(3 + 3 * i + j)
+            ws.cell(last + 1, 3 + 3 * i + j, f"=SUM({col}3:{col}{last})")
+    for row in ws.iter_rows(min_row=1, max_row=last + 1, max_col=ws.max_column):
+        for c in row:
+            c.border, c.alignment = BOX, WRAP
+            if c.row <= 2 or c.row == last + 1:
+                c.font = Font(bold=True)
+            if c.row <= 2:
+                c.fill = HEAD
+    for r_i in range(3, last + 1):
+        ws.row_dimensions[r_i].height = 75
+    ws.freeze_panes = "C3"
+
+
+def write_excel(rows, summaries, layout, stamp, args):
     wb = Workbook()
-    ws = wb.active
-    ws.title = "Vergleich"
-    ws.append(["Firma", "Index", "Bereich", "Soll", *backends])
-    red = PatternFill("solid", fgColor="F8CBAD")
+    ov = wb.active
+    ov.title = "Übersicht"
+    ov.append([f"Benchmark {stamp}"])
+    ov["A1"].font = Font(bold=True, size=14)
+    ov.append([f"Data: {WORKBOOK.name}. Models: {models_line(args)}."])
+    ov.append(["Headline numbers leave out cases marked «unsicher» in the answer key. "
+               "Details per case: sheet «Vergleich» and one sheet per model."])
+    ov.append([])
+    ov.append([h for h, _ in SUMMARY_COLUMNS])
+    header(ov, ov.max_row)
+    for s in summaries:
+        ov.append([s[k] for _, k in SUMMARY_COLUMNS])
+    ov.append([])
+    ov.append(["Exact points per area", *summaries[0]["by_level"]])
+    header(ov, ov.max_row)
+    for s in summaries:
+        ov.append([s["backend"], *s["by_level"].values()])
+    ov.column_dimensions["A"].width = 24
+    for col in "BCDEFGHIJKLM":
+        ov.column_dimensions[col].width = 14
+
+    vg = wb.create_sheet("Vergleich")
+    backends = [s["backend"] for s in summaries]
+    vg.append(["Firma", "Index", "Bereich", "Unsicher", "Soll", *backends])
+    header(vg, 1)
     table = {}
     for r in rows:
-        table.setdefault((r["firma"], r["index"], r["bereich"], r["points_expected"]), {})[r["backend"]] = \
+        table.setdefault((r["firma"], r["index"], r["bereich"], r["unsicher"], r["points_expected"]), {})[r["backend"]] = \
             "Fehler" if r["error"] else r["points"]
-    for (firma, index, bereich, soll), got in table.items():
-        ws.append([firma, int(index) if index.isdigit() else index, bereich, soll, *[got.get(b, "") for b in backends]])
+    for (firma, index, bereich, unsicher, soll), got in table.items():
+        vg.append([firma, int(index) if index.isdigit() else index, bereich, "ja" if unsicher else "", soll,
+                   *[got.get(b, "") for b in backends]])
         for i, b in enumerate(backends):
             if got.get(b) != soll:
-                ws.cell(ws.max_row, 5 + i).fill = red
-    for c in ws[1]:
-        c.font = Font(bold=True)
-    ws.column_dimensions["A"].width = 30
-    path = RESULTS_DIR / f"{stamp}_vergleich.xlsx"
+                vg.cell(vg.max_row, 6 + i).fill = RED
+    vg.column_dimensions["A"].width = 30
+    vg.freeze_panes = "F2"
+
+    for b in backends:
+        model_sheet(wb, b, rows, layout)
+    wb.calculation.fullCalcOnLoad = True   # totals in the model sheets
+    path = RESULTS_DIR / f"{stamp}_Benchmark.xlsx"
     wb.save(path)
     return path
 
@@ -392,7 +524,7 @@ def main():
     if "lmstudio" in args.backends and not args.lmstudio_model:
         raise SystemExit("Set the LM Studio model in config.toml ([lmstudio] model) or with --lmstudio-model.")
 
-    cases = load_cases({x.strip() for x in args.only.split(",") if x.strip()})
+    cases, layout = load_cases({x.strip() for x in args.only.split(",") if x.strip()})
     print(f"{len(cases)} cases ({len({c['firma'] for c in cases})} companies). "
           "Rows scored by Excel formulas are not sent to a model.")
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -412,9 +544,9 @@ def main():
         for r in all_rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     report = write_report(all_rows, summaries, stamp, args)
-    excel = write_excel(all_rows, args.backends, stamp)
+    excel = write_excel(all_rows, summaries, layout, stamp, args)
     print("\n" + report.read_text(encoding="utf-8").split("## Differences")[0])
-    print(f"Report: {report}\nComparison: {excel}")
+    print(f"Benchmark: {excel}\nReport:    {report}")
 
 
 if __name__ == "__main__":

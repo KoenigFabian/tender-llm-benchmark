@@ -1,4 +1,4 @@
-"""Scoring rules from the sheet «Kriterien» (columns «Regel» and «Excel-Formel»), shared by steps 0, 2 and 3.
+"""Scoring rules from the sheet «Kriterien» (columns «Regel» and «Excel-Formel»), shared by steps 0 and 2.
 
 A rule lists, from the highest score down, the minimum number of met checkpoints per type
 (z = mandatory, e = required, v = level-specific responsibility); ";" separates alternatives.

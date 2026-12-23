@@ -23,8 +23,7 @@ Every step reads files and writes **new** files; no step changes a file that ano
 |---|---|---|
 | `00_create_sample_data.py` *(sample only)* | `sample_source/Testdaten.xlsx`, `sample_source/dokumente/*.md` | `sample_data/suppliers/` (Excel + PDFs per supplier), `sample_data/Soll_Bewertung.xlsx` |
 | `01_prepare_data.py` | `sample_data/suppliers/`, `Kriterien`, `Soll_Bewertung.xlsx` | `sample_data/Zusammenfuehrung.xlsx` |
-| `02_run_benchmark.py` | `Zusammenfuehrung.xlsx`, `Kriterien`, `Soll_Bewertung.xlsx` | `sample_results/<date>_report.md`, `_vergleich.xlsx`, `_details.jsonl` |
-| `03_write_scores.py` | a run from step 2, `Zusammenfuehrung.xlsx`, `Soll_Bewertung.xlsx` | `sample_results/<date>_Bewertung_<model>.xlsx` |
+| `02_run_benchmark.py` | `Zusammenfuehrung.xlsx`, `Kriterien`, `Soll_Bewertung.xlsx` | `sample_results/<date>_Benchmark.xlsx` (plus `_report.md` and `_details.jsonl`) |
 
 `Kriterien` is the sheet in `sample_source/Testdaten.xlsx`; for a real tender, point the
 setting `kriterien` to your own file with that sheet.
@@ -101,8 +100,6 @@ uv run 01_prepare_data.py                    # writes Zusammenfuehrung.xlsx
 uv run 02_run_benchmark.py oracle            # checks the pipeline: must be 100 %
 uv run 02_run_benchmark.py oracle lmstudio claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5   # all in one report
 uv run 02_run_benchmark.py lmstudio --lmstudio-model <name>   # later: another local model, own report
-uv run 03_write_scores.py                    # lists the models of the last run and their accuracy
-uv run 03_write_scores.py claude-sonnet-5-5  # writes <date>_Bewertung_claude-sonnet-5-5.xlsx
 ```
 
 For LM Studio, load a model with at least 16k context and start its server.
@@ -157,29 +154,28 @@ Writes **`sample_data/Zusammenfuehrung.xlsx`** (replaced on every run), one shee
 For every row marked «KI» and every supplier, each model gets the criterion, its checkpoints
 and the supplier's answer plus PDF text from `Zusammenfuehrung.xlsx`, and answers per
 checkpoint: met or not, with a quote. The script computes the points from the rule and compares
-them with `Soll_Bewertung.xlsx`. It writes three files to `sample_results/`, each holding all
-models of the run:
+them with `Soll_Bewertung.xlsx`.
 
-- **`<date>_report.md`**: one summary row per model (checkpoints correct, false positives and
-  negatives, V-checkpoint accuracy, exact points, quotes really in the text, failures, retries,
-  seconds per case, cost), exact points per area (company, reference, S2, S3, S4), and every
-  case where a model disagreed with the answer key.
-- **`<date>_vergleich.xlsx`**: one row per supplier and criterion, the Soll points, then one
-  column per model; mismatches in red.
-- **`<date>_details.jsonl`**: the raw answers of every model for every case.
+Writes **`sample_results/<date>_Benchmark.xlsx`**, the whole run in one workbook:
 
-### Step 3 – `03_write_scores.py`
+1. **`Übersicht`**: one row per model with checkpoints correct, false positives, false
+   negatives, V-checkpoint accuracy, exact points, mean error, quotes really in the text,
+   failures, retries, seconds per case and cost; below it the exact points per area (company,
+   reference, S2, S3, S4).
+2. **`Vergleich`**: one row per supplier and criterion with the Soll points and the points of
+   every model; differences in red.
+3. **One sheet per model**, the evaluation as a team would read it. Same rows as
+   `Zusammenfuehrung.xlsx`, and per supplier three columns:
+   - **Punkte (KI)**: the model's points; red where they differ from the answer key, yellow for
+     formula rows (calculated from the head count).
+   - **Begründung (KI)**: each checkpoint met or not, with the model's quote, marked
+     “falsch positiv”, “falsch negativ” or “Zitat nicht im Text” where it went wrong.
+   - **Punkte (Soll)**: from `Soll_Bewertung.xlsx`.
 
-Writes **`sample_results/<date>_Bewertung_<model>.xlsx`** for the model you choose, the
-evaluation as a team would read it:
+   A last row adds up the points per supplier (unweighted), for the model and the answer key.
 
-1. Columns A–B: index and criterion, same rows as `Zusammenfuehrung.xlsx`.
-2. For every supplier a block of **three columns**:
-   - **Punkte (KI)**: the model's points from the run; red where they differ from the answer key,
-     yellow for formula rows (calculated from the head count).
-   - **Begründung (KI)**: each checkpoint met or not met, with the model's quote.
-   - **Punkte (Soll)**: from `Soll_Bewertung.xlsx`, for comparison.
-3. A last row with the unweighted total per supplier, for the model and for the answer key.
+Next to it, `<date>_report.md` holds the same figures as text plus every differing case (to
+paste into this README), and `<date>_details.jsonl` the raw answers.
 
 ## Results
 
@@ -191,17 +187,16 @@ evaluation as a team would read it:
 |---|---|
 | `00_create_sample_data.py` | Step 0, sample data only: build `sample_data/` from `sample_source/` |
 | `01_prepare_data.py` | Step 1: merge supplier Excel files and PDFs into one review sheet |
-| `02_run_benchmark.py` | Step 2: score with one or more models, compare with the answer key |
-| `03_write_scores.py` | Step 3: the evaluation by the model you pick, as one Excel file |
+| `02_run_benchmark.py` | Step 2: score with one or more models, compare with the answer key, one workbook per run |
 | `install-mac.sh`, `install-wsl.sh` | one-time install of the system tools |
-| `rules.py` | the scoring rule (checkpoints to points), shared by steps 0, 2 and 3 |
+| `rules.py` | the scoring rule (checkpoints to points), shared by steps 0 and 2 |
 | `settings.py`, `config.example.toml` | reads your local `config.toml` (not committed); the example shows every setting |
 | `sample_source/Testdaten.xlsx` | the source of the synthetic tender: criteria and rules, suppliers, answers, checkpoints |
 | `sample_source/dokumente/` | company profiles and CVs as Markdown, one file per PDF |
 | `sample_data/suppliers/` | 10 synthetic suppliers: answers (Excel), company profile and three CVs each (PDF) |
 | `sample_data/Soll_Bewertung.xlsx` | the answer key (step 0) |
 | `sample_data/Zusammenfuehrung.xlsx` | the merged review sheet (step 1) |
-| `sample_results/` | benchmark reports (step 2) and model evaluations (step 3) on the synthetic data |
+| `sample_results/` | benchmark runs on the synthetic data (step 2) |
 
 ## About the data
 
