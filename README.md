@@ -1,8 +1,8 @@
 # LLM scoring of public tender offers: local model vs. Claude
 
 Public procurement teams read hundreds of pages of supplier answers, CVs and company profiles
-and score them against published criteria. This repository is a small benchmark
-of one step of that work: **which model does it best, at what cost?** The results are also broken down by area and level
+and score them manually against published criteria. This repository is a small benchmark
+of one step of that work: **Can AI do it for them and which model does it best, at what cost?** The results are also broken down by area and level
 (company, reference, S2, S3, S4).
 
 It compares a local model (served by LM Studio) with Claude models on the same synthetic
