@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = ["openpyxl", "pymupdf"]
 # ///
 """Step 1: merge all supplier documents into one review sheet. No model is called.
@@ -26,8 +26,8 @@ Writes the sheet «Zusammenfuehrung» into the same workbook (replaced on every 
 - PDF pages without a text layer (scans) are read with OCR. This needs Tesseract:
   brew install tesseract tesseract-lang
 
-<data> is sample_data/ (the synthetic tender in this repo) unless you pass --data. Keep real
-tender data outside the repository and point --data at it.
+<data> is sample_data/ (the synthetic tender in this repo) unless config.toml or --data says
+otherwise. Keep real tender data outside the repository.
 
 Run:  uv run 01_prepare_data.py                      (synthetic sample data)
       uv run 01_prepare_data.py --data /path/to/tender
@@ -44,8 +44,9 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-HERE = Path(__file__).resolve().parent
-DEFAULT_DATA = HERE / "sample_data"
+import settings
+
+CONFIG = settings.load()
 WORKBOOK_NAME = "Zusammenfuehrung_und_Bewertung.xlsx"
 SUPPLIER_DIR = WORKBOOK = None   # set from --data in main()
 SHEET_OUT = "Zusammenfuehrung"
@@ -166,7 +167,7 @@ def pdf_block(paths, cache) -> str:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--data", type=Path, default=DEFAULT_DATA, help="folder with suppliers/ and the workbook")
+    ap.add_argument("--data", type=Path, default=settings.path(CONFIG, "data", "sample_data"), help="folder with suppliers/ and the workbook")
     ap.add_argument("--dry-run", action="store_true", help="only list what was found, write nothing")
     args = ap.parse_args()
     dry_run = args.dry_run

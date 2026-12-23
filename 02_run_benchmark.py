@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = ["openpyxl", "anthropic"]
 # ///
 """Step 2: let one or more models score the merged sheet and compare them with the answer key.
@@ -21,21 +21,19 @@ Measured per backend: checkpoint accuracy, false positives and negatives, exact 
 accuracy of the V checkpoints (does the model see the difference between S2, S3 and S4),
 verbatim quotes, failures and retries, seconds per case, tokens and cost.
 
-Data and results: sample_data/ and sample_results/ by default (the synthetic tender in this repo).
-For real data use --data /path/to/tender --results /path/to/results, both outside the repository.
+Settings (paths, LM Studio address and model, Claude key, effort) come from config.toml, which is
+not committed; see config.example.toml. Without it: sample_data/, sample_results/, LM Studio on
+localhost, and Claude credentials from `ant auth login` or ANTHROPIC_API_KEY.
 
 Run:
   uv run 02_run_benchmark.py oracle
   uv run 02_run_benchmark.py lmstudio --lmstudio-model google/gemma-3-27b
   uv run 02_run_benchmark.py claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5
 Options: --effort (Claude), --workers (parallel Claude requests), --only "Talwerk Consulting AG"
-Claude credentials: `ant auth login` once, or set ANTHROPIC_API_KEY.
-LM Studio: start the server, load a model; set LMSTUDIO_URL if it does not run on this machine.
 """
 
 import argparse
 import json
-import os
 import re
 import statistics
 import time
@@ -49,13 +47,13 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 
-HERE = Path(__file__).resolve().parent
-DEFAULT_DATA = HERE / "sample_data"
-DEFAULT_RESULTS = HERE / "sample_results"
+import settings
+
+CONFIG = settings.load()
 WORKBOOK_NAME = "Zusammenfuehrung_und_Bewertung.xlsx"
 WORKBOOK = RESULTS_DIR = None   # set from --data and --results in main()
 
-LMSTUDIO_URL = os.environ.get("LMSTUDIO_URL", "http://localhost:1234/v1/chat/completions")
+LMSTUDIO_URL = settings.get(CONFIG, "lmstudio", "url", "http://localhost:1234/v1/chat/completions")
 MAX_TOKENS = 8000
 TIMEOUT_SECONDS = 600
 
@@ -216,7 +214,8 @@ def ask_claude(model, effort, case):
     global _client
     import anthropic
     if _client is None:
-        _client = anthropic.Anthropic()
+        key = settings.get(CONFIG, "claude", "api_key")
+        _client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
     k = case["krit"]
     params = dict(model=model, max_tokens=MAX_TOKENS, system=build_prompt(k),
                   messages=[{"role": "user", "content": case["text"]}],
@@ -373,13 +372,17 @@ def write_excel(rows, backends, stamp):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("backends", nargs="+", help="oracle, lmstudio and/or Claude model ids")
-    ap.add_argument("--lmstudio-model", default=os.environ.get("LMSTUDIO_MODEL", ""),
+    ap.add_argument("--lmstudio-model", default=settings.get(CONFIG, "lmstudio", "model", ""),
                     help="model id as LM Studio shows it")
-    ap.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
-    ap.add_argument("--workers", type=int, default=4, help="parallel requests for Claude")
+    ap.add_argument("--effort", default=settings.get(CONFIG, "claude", "effort", "medium"),
+                    choices=["low", "medium", "high", "xhigh", "max"])
+    ap.add_argument("--workers", type=int, default=settings.get(CONFIG, "claude", "workers", 4),
+                    help="parallel requests for Claude")
     ap.add_argument("--only", default="", help="comma-separated company names")
-    ap.add_argument("--data", type=Path, default=DEFAULT_DATA, help="folder with the workbook")
-    ap.add_argument("--results", type=Path, default=DEFAULT_RESULTS, help="folder for the reports")
+    ap.add_argument("--data", type=Path, default=settings.path(CONFIG, "data", "sample_data"),
+                    help="folder with the workbook")
+    ap.add_argument("--results", type=Path, default=settings.path(CONFIG, "results", "sample_results"),
+                    help="folder for the reports")
     args = ap.parse_args()
     global WORKBOOK, RESULTS_DIR
     WORKBOOK, RESULTS_DIR = args.data / WORKBOOK_NAME, args.results
@@ -387,7 +390,7 @@ def main():
         if b not in ("oracle", "lmstudio") and b not in PRICES:
             raise SystemExit(f"Unknown backend {b!r}. Use oracle, lmstudio or one of {', '.join(PRICES)}.")
     if "lmstudio" in args.backends and not args.lmstudio_model:
-        raise SystemExit("Give the LM Studio model with --lmstudio-model (or set LMSTUDIO_MODEL).")
+        raise SystemExit("Set the LM Studio model in config.toml ([lmstudio] model) or with --lmstudio-model.")
 
     cases = load_cases({x.strip() for x in args.only.split(",") if x.strip()})
     print(f"{len(cases)} cases ({len({c['firma'] for c in cases})} companies). "

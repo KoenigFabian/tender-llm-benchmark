@@ -47,24 +47,30 @@ Design choices:
 Requirements: [uv](https://docs.astral.sh/uv/) and, for the scanned CV, Tesseract
 (`brew install tesseract tesseract-lang`).
 
+Settings live in `config.toml`, which is in `.gitignore` and never committed:
+
+```bash
+cp config.example.toml config.toml   # then set the LM Studio model, and optionally URL, paths, Claude key
+```
+
+Every value is optional; a command-line option overrides it. For Claude, the simplest is to leave
+`api_key` empty and sign in once with `ant auth login`; the key in `config.toml` or
+`ANTHROPIC_API_KEY` works too.
+
 ```bash
 uv run 01_prepare_data.py                    # builds the sheet «Zusammenfuehrung»
 uv run 02_run_benchmark.py oracle            # checks the pipeline: must be 100 %
-uv run 02_run_benchmark.py lmstudio claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5 \
-    --lmstudio-model <model id shown in LM Studio>   # all models in one report
+uv run 02_run_benchmark.py lmstudio claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5   # all in one report
 uv run 03_write_scores.py                    # lists the models of the last run and their accuracy
 uv run 03_write_scores.py claude-sonnet-5-5  # writes that model's scores into the workbook
 ```
 
-For Claude, sign in once with `ant auth login` or set `ANTHROPIC_API_KEY`. For LM Studio, start
-its local server and load a model; set `LMSTUDIO_URL` if it runs on another machine.
+For LM Studio, load a model with at least 16k context and start its server.
 
 **Real data stays out of the repository.** The scripts read `sample_data/` and write to
-`sample_results/` by default. For a real tender, keep the files elsewhere and run
-`uv run 01_prepare_data.py --data /path/to/tender` and
-`uv run 02_run_benchmark.py <backends> --data /path/to/tender --results /path/to/results`, then
-`uv run 03_write_scores.py <model> --data /path/to/tender --results /path/to/results`.
-`.gitignore` also blocks `data/` and `results/`, so nothing real is committed by accident.
+`sample_results/` by default. For a real tender, keep the files elsewhere and set `data` and
+`results` in `config.toml` (or pass `--data` and `--results`). `.gitignore` also blocks
+`config.toml`, `data/` and `results/`, so no keys and nothing real is committed by accident.
 
 Each benchmark run writes, for all models named in it: a Markdown report (accuracy, false positives and negatives,
 V-checkpoint accuracy, exact points per level, verbatim quotes, retries, seconds per case,
@@ -72,18 +78,58 @@ cost per 1000 cases), a comparison workbook and the raw answers as JSON lines. S
 the model of your choice into the workbook as sheet `KI_<model>`: points, the checkpoints with
 their quoted evidence, the expected points, and an unweighted total per company.
 
-## What each step produces
+## What each step does
 
-| Step | Writes | What you see in it |
-|---|---|---|
-| `01_prepare_data.py` | sheet `Zusammenfuehrung` in `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` (replaced on every run) | One row per criterion (index, question, scoring logic). Per company four columns: expected points and reason (looked up from `Soll_Bewertung`), the supplier's answer from its Excel file, and the text of the company profile or of the CV of the person offered at that level (OCR for scans). Rows 4.1–4.3 hold the Excel formula that scores the head counts. |
-| `02_run_benchmark.py` | `sample_results/<date>_report.md` | Summary table with one row per model: checkpoints correct, false positives and negatives, V-checkpoint accuracy, exact points, mean deviation, verbatim quotes, failures, retries, seconds per case, cost and cost per 1000 cases. Then exact points per area (company, reference, S2, S3, S4) and a list of every case where a model disagreed with the answer key, with its quote. |
-| | `sample_results/<date>_vergleich.xlsx` | One row per company and criterion: expected points, then one column per model. Red cells are mismatches. |
-| | `sample_results/<date>_details.jsonl` | The raw answer of every model for every case: each checkpoint (expected, model), the quote and whether it is really in the text, tokens, seconds, which model answered. Step 3 reads this file. |
-| `03_write_scores.py` | sheet `KI_<model>` in the same workbook (one per model, replaced when run again) | Laid out like `Zusammenfuehrung`. Per company: the model's points (red where they differ from the answer key, yellow for formula rows), its reasoning (each checkpoint met or not, with the quoted evidence), the expected points, and an unweighted total per company in the last row. |
+The workbook `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` starts with two sheets:
+`Kriterien` (criteria, checkpoints, scoring rules, and whether a row is scored by a model or by
+an Excel formula) and `Soll_Bewertung` (the answer key: the correct points and reasons per
+supplier and criterion, written together with the synthetic data).
 
-The workbook starts with two sheets only: `Kriterien` (criteria, checkpoints, scoring rules,
-who scores each row) and `Soll_Bewertung` (the answer key). Step 2 never changes the workbook.
+### Step 1 – `01_prepare_data.py`
+
+Creates the sheet **`Zusammenfuehrung`** in the workbook (replaced on every run):
+
+1. Columns A–C list every criterion: index, question, scoring logic (copied from `Kriterien`).
+2. For every supplier Excel in `sample_data/suppliers/` it adds a block of **four columns**,
+   with the supplier's name as heading.
+3. It fills each criterion row of that block from **three sources**:
+   - **Punkte (Soll)** and **Begründung (Soll)**: formulas that look up the answer key in
+     `Soll_Bewertung`.
+   - **Antwort Anbieter (Excel)**: the supplier's answer from its own Excel file.
+   - **Zusatzinformation (PDF)**: the text of the company profile (for company and reference
+     criteria) or of the CV of the person offered at that level (for S2, S3, S4 criteria). A
+     scanned PDF is read with OCR first.
+4. For the head-count rows 4.1–4.3 it writes an Excel formula instead of the lookup, so these
+   points are calculated, not judged.
+
+### Step 2 – `02_run_benchmark.py`
+
+Reads `Zusammenfuehrung`, never changes the workbook. For every row marked «KI» and every
+supplier, each model gets the criterion, its checkpoints and the supplier's answer plus PDF text,
+and answers per checkpoint: met or not, with a quote. The script computes the points from the
+rule and compares them with the answer key. It writes three files to `sample_results/`, each
+holding all models of the run:
+
+- **`<date>_report.md`**: one summary row per model (checkpoints correct, false positives and
+  negatives, V-checkpoint accuracy, exact points, quotes really in the text, failures, retries,
+  seconds per case, cost), exact points per area (company, reference, S2, S3, S4), and every
+  case where a model disagreed with the answer key.
+- **`<date>_vergleich.xlsx`**: one row per supplier and criterion, the Soll points, then one
+  column per model; mismatches in red.
+- **`<date>_details.jsonl`**: the raw answers of every model for every case.
+
+### Step 3 – `03_write_scores.py`
+
+Creates the sheet **`KI_<model>`** in the workbook for the model you choose (one sheet per
+model, replaced when run again):
+
+1. Columns A–B: index and criterion, same rows as `Zusammenfuehrung`.
+2. For every supplier a block of **three columns**:
+   - **Punkte (KI)**: the model's points from the run; red where they differ from the answer key,
+     yellow for formula rows (taken from `Zusammenfuehrung`).
+   - **Begründung (KI)**: each checkpoint met or not met, with the model's quote.
+   - **Punkte (Soll)**: linked to the answer key, for comparison.
+3. A last row with the unweighted total per supplier, for the model and for the answer key.
 
 ## Results
 
@@ -95,6 +141,7 @@ who scores each row) and `Soll_Bewertung` (the answer key). Step 2 never changes
 |---|---|
 | `01_prepare_data.py` | Step 1: merge supplier Excel files and PDFs into one review sheet |
 | `02_run_benchmark.py` | Step 2: score with one or more models, compare with the answer key |
+| `settings.py`, `config.example.toml` | reads your local `config.toml` (not committed); the example shows every setting |
 | `03_write_scores.py` | Step 3: write the scores and reasoning of the model you pick into the workbook, next to the expected points |
 | `sample_data/suppliers/` | 10 synthetic suppliers: answers (Excel), company profile and three CVs each (PDF) |
 | `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` | criteria and scoring rules (`Kriterien`), answer key (`Soll_Bewertung`); step 1 adds the merged sheet |

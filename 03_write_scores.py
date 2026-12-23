@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = ["openpyxl"]
 # ///
 """Step 3: write the scores of the model you choose back into the workbook.
@@ -25,9 +25,9 @@ from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-HERE = Path(__file__).resolve().parent
-DEFAULT_DATA = HERE / "sample_data"
-DEFAULT_RESULTS = HERE / "sample_results"
+import settings
+
+CONFIG = settings.load()
 WORKBOOK_NAME = "Zusammenfuehrung_und_Bewertung.xlsx"
 
 HEAD = PatternFill("solid", fgColor="D9E1F2")
@@ -63,8 +63,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("backend", nargs="?", help="the model whose scores to write, e.g. claude-sonnet-5-5")
     ap.add_argument("--run", type=Path, help="a *_details.jsonl file (default: the newest)")
-    ap.add_argument("--data", type=Path, default=DEFAULT_DATA, help="folder with the workbook")
-    ap.add_argument("--results", type=Path, default=DEFAULT_RESULTS, help="folder with the benchmark runs")
+    ap.add_argument("--data", type=Path, default=settings.path(CONFIG, "data", "sample_data"), help="folder with the workbook")
+    ap.add_argument("--results", type=Path, default=settings.path(CONFIG, "results", "sample_results"), help="folder with the benchmark runs")
     args = ap.parse_args()
 
     run = args.run or max(args.results.glob("*_details.jsonl"), default=None)

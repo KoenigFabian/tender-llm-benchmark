@@ -1,0 +1,16 @@
+# Copy this file to config.toml and fill in what you need.
+# config.toml is listed in .gitignore, so your keys and paths stay on your machine.
+# Empty values fall back to the defaults shown here.
+
+[paths]
+data = "sample_data"          # folder with suppliers/ and the workbook; for real data use a folder outside the repo
+results = "sample_results"    # where 02 writes its reports and 03 reads them
+
+[lmstudio]
+url = "http://localhost:1234/v1/chat/completions"   # use the other machine's IP if LM Studio runs there
+model = ""                    # the API identifier LM Studio shows for the loaded model
+
+[claude]
+api_key = ""                  # leave empty to use `ant auth login` or the ANTHROPIC_API_KEY variable
+effort = "medium"             # low, medium, high, xhigh, max
+workers = 4                   # parallel requests
