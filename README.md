@@ -1,9 +1,8 @@
 # LLM scoring of public tender offers: local model vs. Claude
 
 Public procurement teams read hundreds of pages of supplier answers, CVs and company profiles
-and score them against published criteria. This repository is a small, reproducible benchmark
-of one step of that work: **does a model find the evidence for each scoring checkpoint, and
-which model does it best, at what cost?** The results are also broken down by area and level
+and score them against published criteria. This repository is a small benchmark
+of one step of that work: **which model does it best, at what cost?** The results are also broken down by area and level
 (company, reference, S2, S3, S4).
 
 It compares a local model (served by LM Studio) with Claude models on the same synthetic
@@ -40,16 +39,14 @@ Design choices:
   workbook (sheet `Kriterien`, see below). That makes every score explainable and lets the
   benchmark tell *where* a model went wrong.
 - **Same criteria for S2, S3 and S4.** Only the V checkpoint changes: S2 needs none, S3 needs own
-  responsibility or guiding others, S4 additionally setting a standard. The same sentence
-  (“supported the PO in prioritising with MoSCoW”) earns 7 points at S2, 10 at S3 only if the CV
-  proves ownership, and 3 at S4.
-- **Only use a model where reading is needed.** Head counts per level (index 4.1–4.3) are scored
-  by an Excel formula, not by a model.
+  responsibility or guiding others, S4 additionally setting a standard.
 - **Evidence from attachments.** Many answers only say “see CV”. The PDFs are merged into the
   sheet, and a scanned CV without a text layer goes through OCR first.
 - **Traps on purpose**: French and Italian answers, planned instead of obtained certificates, a
   Scrum Master certificate instead of a Product Owner one, “participated” instead of “owned”,
   experience that only appears under hobbies, and context that must not be scored.
+- **Only use a model where reading is needed.** Head counts per level (index 4.1–4.3) are scored
+  by an Excel formula, not by a model.
 
 ## How the synthetic data was made
 
