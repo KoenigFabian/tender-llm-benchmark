@@ -51,8 +51,7 @@ import settings
 from rules import parse_rule, points_for
 
 CONFIG = settings.load()
-WORKBOOK_NAME = "Zusammenfuehrung_und_Bewertung.xlsx"
-WORKBOOK = RESULTS_DIR = None   # set from --data and --results in main()
+WORKBOOK = KRITERIEN = SOLL = RESULTS_DIR = None   # set from --data, --kriterien and --results in main()
 
 LMSTUDIO_URL = settings.get(CONFIG, "lmstudio", "url", "http://localhost:1234/v1/chat/completions")
 MAX_TOKENS = 8000
@@ -101,9 +100,11 @@ def norm_nr(v):
 
 
 def load_cases(only):
-    wb = load_workbook(WORKBOOK)
+    for f in (KRITERIEN, SOLL, WORKBOOK):
+        if not f.exists():
+            raise SystemExit(f"{f} not found. Run steps 0 and 1 first (or set the paths in config.toml).")
     kriterien = []
-    for r in wb["Kriterien"].iter_rows(min_row=2, max_col=8, values_only=True):
+    for r in load_workbook(KRITERIEN, read_only=True)["Kriterien"].iter_rows(min_row=2, max_col=8, values_only=True):
         if r[0] is None or str(r[4]).strip() != "KI":
             continue
         logik = str(r[3])
@@ -114,11 +115,11 @@ def load_cases(only):
             "rule": parse_rule(r[6]), "kontext": norm_nr(r[7]),
         })
     key = {}
-    for r in wb["Soll_Bewertung"].iter_rows(min_row=2, values_only=True):
-        if r[1] and r[6]:
-            key[(r[1], norm_nr(r[2]))] = {"punkte": r[3], "unsicher": r[5] == "ja",
-                                          "pruefpunkte": {k: v == "ja" for k, v in (x.split("=") for x in r[6].split())}}
-    ws = wb["Zusammenfuehrung"]
+    for r in load_workbook(SOLL, read_only=True)["Soll_Bewertung"].iter_rows(min_row=2, values_only=True):
+        if r[0] and r[5]:
+            key[(r[0], norm_nr(r[1]))] = {"punkte": r[2], "unsicher": r[4] == "ja",
+                                          "pruefpunkte": {k: v == "ja" for k, v in (x.split("=") for x in r[5].split())}}
+    ws = load_workbook(WORKBOOK)["Zusammenfuehrung"]
     row_of = {norm_nr(ws.cell(r, 1).value): r for r in range(3, ws.max_row + 1)}
     cases = []
     for col in range(4, ws.max_column + 1, 4):
@@ -376,12 +377,15 @@ def main():
                     help="parallel requests for Claude")
     ap.add_argument("--only", default="", help="comma-separated company names")
     ap.add_argument("--data", type=Path, default=settings.path(CONFIG, "data", "sample_data"),
-                    help="folder with the workbook")
+                    help="folder with Zusammenfuehrung.xlsx and Soll_Bewertung.xlsx")
+    ap.add_argument("--kriterien", type=Path, default=settings.path(CONFIG, "kriterien", "sample_source/Testdaten.xlsx"),
+                    help="Excel file with the sheet «Kriterien»")
     ap.add_argument("--results", type=Path, default=settings.path(CONFIG, "results", "sample_results"),
                     help="folder for the reports")
     args = ap.parse_args()
-    global WORKBOOK, RESULTS_DIR
-    WORKBOOK, RESULTS_DIR = args.data / WORKBOOK_NAME, args.results
+    global WORKBOOK, KRITERIEN, SOLL, RESULTS_DIR
+    WORKBOOK, SOLL = args.data / "Zusammenfuehrung.xlsx", args.data / "Soll_Bewertung.xlsx"
+    KRITERIEN, RESULTS_DIR = args.kriterien, args.results
     for b in args.backends:
         if b not in ("oracle", "lmstudio") and b not in PRICES:
             raise SystemExit(f"Unknown backend {b!r}. Use oracle, lmstudio or one of {', '.join(PRICES)}.")

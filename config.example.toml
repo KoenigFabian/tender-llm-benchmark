@@ -3,7 +3,8 @@
 # Empty values fall back to the defaults shown here.
 
 [paths]
-data = "sample_data"          # folder with suppliers/ and the workbook; for real data use a folder outside the repo
+data = "sample_data"          # folder with suppliers/, Soll_Bewertung.xlsx and Zusammenfuehrung.xlsx; for real data use a folder outside the repo
+kriterien = "sample_source/Testdaten.xlsx"   # Excel file with the sheet «Kriterien» (criteria and scoring rules)
 results = "sample_results"    # where 02 writes its reports and 03 reads them
 
 [lmstudio]

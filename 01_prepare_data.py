@@ -5,19 +5,20 @@
 """Step 1: merge all supplier documents into one review sheet. No model is called.
 
 Reads
+  <kriterien>                       sheet «Kriterien»: criteria, scoring logic, who scores the row
+                                    (KI / Excel-Formel / Kontext / Überschrift); for the sample
+                                    tender sample_source/Testdaten.xlsx
   <data>/suppliers/<Firma>.xlsx     sheet «Antworten» (Nr | Bereich | Kriterium | Antwort) and
                                     sheet «Angaben» (Firma, Ort, Person S2, Person S3, Person S4, ...)
   <data>/suppliers/<Firma> - *.pdf  the company profile; files with " - CV " in the name are CVs,
                                     matched to a level by the person's name in «Angaben»
-  <data>/Zusammenfuehrung_und_Bewertung.xlsx
-      «Kriterien»       criteria, scoring logic, who scores the row (KI / Excel-Formel / Kontext / Überschrift)
-      «Soll_Bewertung»  the answer key: expected points and reasons per company and index
+  <data>/Soll_Bewertung.xlsx        optional: the answer key from step 0 (or written by hand)
 
-Writes the sheet «Zusammenfuehrung» into the same workbook (replaced on every run):
+Writes <data>/Zusammenfuehrung.xlsx (replaced on every run), one sheet «Zusammenfuehrung»:
   Index | Kriterium | Bewertungslogik | per company: Punkte (Soll) | Begründung (Soll) |
   Antwort Anbieter (Excel) | Zusatzinformation (PDF)
 
-- Punkte and Begründung are look-up formulas into «Soll_Bewertung», so the answer key lives in one place.
+- Punkte and Begründung are copied from Soll_Bewertung.xlsx (empty without it).
 - Zusatzinformation holds the company profile for company rows and the CV of the person offered
   at that level for S2/S3/S4 rows.
 - Rows scored by «Excel-Formel» get the formula from «Kriterien» instead, with [4.1] replaced by
@@ -27,8 +28,8 @@ Writes the sheet «Zusammenfuehrung» into the same workbook (replaced on every 
   brew install tesseract tesseract-lang                        (macOS)
   sudo apt install tesseract-ocr tesseract-ocr-deu   (Linux/WSL)
 
-<data> is sample_data/ (the synthetic tender in this repo) unless config.toml or --data says
-otherwise. Keep real tender data outside the repository.
+<data> is sample_data/ and <kriterien> sample_source/Testdaten.xlsx unless config.toml or
+--data / --kriterien say otherwise. Keep real tender data outside the repository.
 
 Run:  uv run 01_prepare_data.py                      (synthetic sample data)
       uv run 01_prepare_data.py --data /path/to/tender
@@ -40,7 +41,7 @@ import re
 from pathlib import Path
 
 import pymupdf as fitz
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -48,8 +49,9 @@ from openpyxl.utils import get_column_letter
 import settings
 
 CONFIG = settings.load()
-WORKBOOK_NAME = "Zusammenfuehrung_und_Bewertung.xlsx"
-SUPPLIER_DIR = WORKBOOK = None   # set from --data in main()
+OUT_NAME = "Zusammenfuehrung.xlsx"
+SOLL_NAME = "Soll_Bewertung.xlsx"
+SUPPLIER_DIR = None   # set from --data in main()
 SHEET_OUT = "Zusammenfuehrung"
 
 # Which PDF fills the Zusatzinformation column, per «Bereich» of the criterion
@@ -168,27 +170,36 @@ def pdf_block(paths, cache) -> str:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--data", type=Path, default=settings.path(CONFIG, "data", "sample_data"), help="folder with suppliers/ and the workbook")
+    ap.add_argument("--data", type=Path, default=settings.path(CONFIG, "data", "sample_data"), help="folder with suppliers/ and Soll_Bewertung.xlsx")
+    ap.add_argument("--kriterien", type=Path, default=settings.path(CONFIG, "kriterien", "sample_source/Testdaten.xlsx"), help="Excel file with the sheet «Kriterien»")
     ap.add_argument("--dry-run", action="store_true", help="only list what was found, write nothing")
     args = ap.parse_args()
     dry_run = args.dry_run
-    global SUPPLIER_DIR, WORKBOOK
-    SUPPLIER_DIR, WORKBOOK = args.data / "suppliers", args.data / WORKBOOK_NAME
-    if not WORKBOOK.exists():
-        raise SystemExit(f"{WORKBOOK.name} not found. It must hold the sheets «Kriterien» and «Soll_Bewertung».")
-    wb = load_workbook(WORKBOOK)   # keeps the formulas in «Soll_Bewertung»
-    for s in ("Kriterien", "Soll_Bewertung"):
-        if s not in wb.sheetnames:
-            raise SystemExit(f"Sheet «{s}» missing in {WORKBOOK.name}. Sheets: {wb.sheetnames}")
+    global SUPPLIER_DIR
+    SUPPLIER_DIR = args.data / "suppliers"
+    if not args.kriterien.exists():
+        raise SystemExit(f"{args.kriterien} not found. It must hold the sheet «Kriterien».")
+    kwb = load_workbook(args.kriterien, read_only=True)
+    if "Kriterien" not in kwb.sheetnames:
+        raise SystemExit(f"Sheet «Kriterien» missing in {args.kriterien.name}. Sheets: {kwb.sheetnames}")
     kriterien = [(norm_nr(r[0]), r[1], r[2], r[3], str(r[4] or "KI").strip(), r[5] or "")
-                 for r in wb["Kriterien"].iter_rows(min_row=2, max_col=6, values_only=True) if r[0] is not None]
-    print(f"{len(kriterien)} Kriterien in «Kriterien».")
+                 for r in kwb["Kriterien"].iter_rows(min_row=2, max_col=6, values_only=True) if r[0] is not None]
+    print(f"{len(kriterien)} Kriterien in «Kriterien» of {args.kriterien.name}.")
+    soll = {}   # (Firma, Index) -> (points, reason)
+    soll_path = args.data / SOLL_NAME
+    if soll_path.exists():
+        for r in load_workbook(soll_path, read_only=True)["Soll_Bewertung"].iter_rows(min_row=2, values_only=True):
+            if r[0]:
+                soll[(str(r[0]).strip(), norm_nr(r[1]))] = (r[2], r[3])
+        print(f"Answer key: {soll_path.name}")
+    else:
+        print(f"No {soll_path.name}: the Soll columns stay empty.")
 
     files = sorted(p for p in SUPPLIER_DIR.glob("*.xlsx") if not p.name.startswith("~$"))
     if not files:
         raise SystemExit(f"No supplier Excel in {SUPPLIER_DIR}")
     suppliers = [read_supplier(f) for f in files]
-    soll_firmen = {str(r[1]).strip() for r in wb["Soll_Bewertung"].iter_rows(min_row=2, values_only=True) if r[1]}
+    soll_firmen = {f for f, _ in soll}
 
     print(f"{len(suppliers)} Anbieter in {SUPPLIER_DIR.name}/:")
     for s in suppliers:
@@ -197,14 +208,14 @@ def main():
         print(f"  {s['firma']}: {len(s['antworten'])} Antworten, Profil {len(s['pdfs']['profil'])}, CV {len(s['pdfs']['cv'])}"
               + (f", kein CV für {', '.join(ohne_cv)}" if ohne_cv else "")
               + (f", leer: Index {', '.join(fehlt)}" if fehlt else "")
-              + ("" if s["firma"] in soll_firmen else "  ! nicht in Soll_Bewertung"))
+              + ("" if not soll or s["firma"] in soll_firmen else "  ! nicht in Soll_Bewertung"))
     if dry_run:
         print("\nDry run: nothing written.")
         return
 
-    if SHEET_OUT in wb.sheetnames:
-        del wb[SHEET_OUT]
-    ws = wb.create_sheet(SHEET_OUT, 0)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = SHEET_OUT
     for c, h in enumerate(["Index", "Kriterium", "Bewertungslogik (wie Punkte vergeben werden)"], start=1):
         ws.cell(1, c, h)
         ws.merge_cells(start_row=1, start_column=c, end_row=2, end_column=c)
@@ -216,7 +227,6 @@ def main():
     print("\nPDFs lesen:")
     for i, s in enumerate(suppliers):
         first = 4 + 4 * i
-        head = f"{get_column_letter(first)}$1"
         ws.cell(1, first, s["firma"])
         ws.merge_cells(start_row=1, start_column=first, end_row=1, end_column=first + 3)
         ws.cell(1, first).alignment = Alignment(horizontal="center", vertical="top", wrap_text=True)
@@ -225,19 +235,18 @@ def main():
             ws.column_dimensions[get_column_letter(first + j)].width = w
         antwort_col = get_column_letter(first + 2)
         for r, (nr, bereich, kriterium, logik, art, formel) in enumerate(kriterien, start=3):
-            look = lambda col: (f'=IFERROR(INDEX(Soll_Bewertung!${col}:${col},'
-                                f'MATCH({head}&"|"&$A{r},Soll_Bewertung!$A:$A,0)),"")')
             antwort = s["antworten"].get(nr, "")
             if art.lower().startswith("excel"):
                 # [4.1] -> this company's answer cell in the row of index 4.1
                 f = re.sub(r"\[([^\]]+)\]", lambda m: f"{antwort_col}{zeile[m.group(1).strip()]}", str(formel))
                 ws.cell(r, first, f)
-                ws.cell(r, first + 1, "Excel-Formel, keine KI (siehe Kriterien, Spalte F)")
+                ws.cell(r, first + 1, "Excel-Formel, keine KI (Formel aus «Kriterien»)")
             elif art == "Überschrift":
                 ws.cell(r, first, "–")
-            else:
-                ws.cell(r, first, look("D"))
-                ws.cell(r, first + 1, look("E"))
+            elif (s["firma"], nr) in soll:
+                punkte, grund = soll[(s["firma"], nr)]
+                ws.cell(r, first, punkte)
+                ws.cell(r, first + 1, grund)
             ws.cell(r, first + 2, antwort if isinstance(antwort, (int, float)) else clean(antwort))
             if art.lower() in ("ki", "kontext"):
                 ws.cell(r, first + 3, pdf_block(s["pdfs"][BEREICH_PDF.get(str(bereich), "profil")], cache))
@@ -259,10 +268,10 @@ def main():
                 art = kriterien[c.row - 3][4].lower()
                 c.fill = FORMEL if art.startswith("excel") else SOLL
     ws.freeze_panes = "D3"
-    wb.active = 0
-    wb.calculation.fullCalcOnLoad = True   # Excel calculates the look-ups when the file is opened
-    wb.save(WORKBOOK)
-    print(f"\nWritten: sheet «{SHEET_OUT}» in {WORKBOOK.name} ({len(suppliers)} Anbieter, {len(kriterien)} Kriterien)")
+    wb.calculation.fullCalcOnLoad = True   # Excel calculates the head-count formulas when the file is opened
+    out = args.data / OUT_NAME
+    wb.save(out)
+    print(f"\nWritten: {out} ({len(suppliers)} Anbieter, {len(kriterien)} Kriterien)")
     ohne_text = [p.name for p, (_, note) in cache.items() if "OHNE TEXT" in note]
     if ohne_text:
         print("\nWARNING: no text read from " + ", ".join(ohne_text)

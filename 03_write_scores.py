@@ -2,33 +2,35 @@
 # requires-python = ">=3.11"
 # dependencies = ["openpyxl"]
 # ///
-"""Step 3: write the scores of the model you choose back into the workbook.
+"""Step 3: the evaluation by the model you choose, as one Excel file.
 
-Reads a benchmark run (<results>/<date>_details.jsonl from step 2) and writes one sheet
-«KI_<backend>» into the workbook: per company the model's points, its reasoning (each
-checkpoint with the quoted evidence) and the expected points from the answer key. Rows scored
-by an Excel formula take the formula result from «Zusammenfuehrung». A last row adds up the
-points per company (unweighted). Cells where the model differs from the answer key are red.
+Reads a benchmark run (<results>/<date>_details.jsonl from step 2), <data>/Zusammenfuehrung.xlsx
+(companies, rows, head counts), <data>/Soll_Bewertung.xlsx and the sheet «Kriterien».
+
+Writes <results>/<date>_Bewertung_<model>.xlsx: per company the model's points, its reasoning
+(each checkpoint with the quoted evidence) and the expected points from the answer key. Rows
+scored by an Excel formula show the formula result for the company's head count. A last row
+adds up the points per company (unweighted). Cells where the model differs from the answer key
+are red.
 
 Run:
   uv run 03_write_scores.py                      lists the models in the newest run and their accuracy
-  uv run 03_write_scores.py claude-sonnet-5-5    writes the sheet «KI_claude-sonnet-5-5»
-Options: --run <file>_details.jsonl (default: newest in --results), --data, --results
-Run it again for another model; each model gets its own sheet, an existing one is replaced.
+  uv run 03_write_scores.py claude-sonnet-5-5    writes <date>_Bewertung_claude-sonnet-5-5.xlsx
+Options: --run <file>_details.jsonl (default: newest in --results), --data, --kriterien, --results
 """
 
 import argparse
 import json
 from pathlib import Path
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 import settings
+from rules import formula_points
 
 CONFIG = settings.load()
-WORKBOOK_NAME = "Zusammenfuehrung_und_Bewertung.xlsx"
 
 HEAD = PatternFill("solid", fgColor="D9E1F2")
 WRONG = PatternFill("solid", fgColor="F8CBAD")
@@ -63,7 +65,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("backend", nargs="?", help="the model whose scores to write, e.g. claude-sonnet-5-5")
     ap.add_argument("--run", type=Path, help="a *_details.jsonl file (default: the newest)")
-    ap.add_argument("--data", type=Path, default=settings.path(CONFIG, "data", "sample_data"), help="folder with the workbook")
+    ap.add_argument("--data", type=Path, default=settings.path(CONFIG, "data", "sample_data"), help="folder with Zusammenfuehrung.xlsx and Soll_Bewertung.xlsx")
+    ap.add_argument("--kriterien", type=Path, default=settings.path(CONFIG, "kriterien", "sample_source/Testdaten.xlsx"), help="Excel file with the sheet «Kriterien»")
     ap.add_argument("--results", type=Path, default=settings.path(CONFIG, "results", "sample_results"), help="folder with the benchmark runs")
     args = ap.parse_args()
 
@@ -85,20 +88,23 @@ def main():
         return
 
     score = {(r["firma"], r["index"]): r for r in rows if r["backend"] == args.backend}
-    wb_path = args.data / WORKBOOK_NAME
-    wb = load_workbook(wb_path)
-    if "Zusammenfuehrung" not in wb.sheetnames:
-        raise SystemExit("Sheet «Zusammenfuehrung» missing. Run 01_prepare_data.py first.")
-    src = wb["Zusammenfuehrung"]
-    art = {norm_nr(r[0]): str(r[4]).strip() for r in wb["Kriterien"].iter_rows(min_row=2, max_col=5, values_only=True)
-           if r[0] is not None}
+    zf = args.data / "Zusammenfuehrung.xlsx"
+    if not zf.exists():
+        raise SystemExit(f"{zf} not found. Run 01_prepare_data.py first.")
+    src = load_workbook(zf, read_only=False)["Zusammenfuehrung"]
+    kriterien = {norm_nr(r[0]): (str(r[4]).strip(), r[5] or "")
+                 for r in load_workbook(args.kriterien, read_only=True)["Kriterien"].iter_rows(min_row=2, max_col=6, values_only=True)
+                 if r[0] is not None}
+    soll = {(r[0], norm_nr(r[1])): r[2]
+            for r in load_workbook(args.data / "Soll_Bewertung.xlsx", read_only=True)["Soll_Bewertung"].iter_rows(min_row=2, values_only=True)
+            if r[0]}
     firmen = [(c, src.cell(1, c).value) for c in range(4, src.max_column + 1, 4) if src.cell(1, c).value]
     last = src.max_row
+    row_of = {norm_nr(src.cell(r, 1).value): r for r in range(3, last + 1)}
 
-    name = f"KI_{args.backend}"[:31]
-    if name in wb.sheetnames:
-        del wb[name]
-    ws = wb.create_sheet(name, 1)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = args.backend[:31]
     for c, h in enumerate(["Index", "Kriterium"], start=1):
         ws.cell(1, c, h)
         ws.merge_cells(start_row=1, start_column=c, end_row=2, end_column=c)
@@ -115,14 +121,15 @@ def main():
         for j, (h, w) in enumerate(zip(BLOCK, WIDTHS)):
             ws.cell(2, first + j, h)
             ws.column_dimensions[get_column_letter(first + j)].width = w
-        soll_col = get_column_letter(src_col)
         for r in range(3, last + 1):
             nr = norm_nr(src.cell(r, 1).value)
-            kind = art.get(nr, "")
-            ws.cell(r, first + 2, f"=Zusammenfuehrung!{soll_col}{r}")
+            kind, formel = kriterien.get(nr, ("", ""))
+            ws.cell(r, first + 2, soll.get((firma, nr), ""))
             if kind.lower().startswith("excel"):
-                ws.cell(r, first, f"=Zusammenfuehrung!{soll_col}{r}")
-                ws.cell(r, first + 1, "Excel-Formel, keine KI")
+                ref = formel[formel.index("[") + 1:formel.index("]")]
+                count = src.cell(row_of[ref], src_col + 2).value or 0
+                ws.cell(r, first, formula_points(formel, count))
+                ws.cell(r, first + 1, f"Excel-Formel, keine KI: {count} Personen")
                 ws.cell(r, first).fill = FORMULA
             elif (firma, nr) in score:
                 s = score[(firma, nr)]
@@ -151,8 +158,9 @@ def main():
         ws.row_dimensions[r].height = 75
     ws.freeze_panes = "C3"
     wb.calculation.fullCalcOnLoad = True
-    wb.save(wb_path)
-    print(f"Written: sheet «{name}» in {wb_path.name} ({len(firmen)} companies, run {run.name})")
+    out = run.parent / run.name.replace("_details.jsonl", f"_Bewertung_{args.backend}.xlsx")
+    wb.save(out)
+    print(f"Written: {out} ({len(firmen)} companies, run {run.name})")
 
 
 if __name__ == "__main__":

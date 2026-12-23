@@ -19,14 +19,15 @@ Reads
   sample_source/dokumente/*.md   company profiles and CVs, one Markdown file per PDF
 
 Writes
-  sample_data/suppliers/<Firma>.xlsx     sheets «Antworten» and «Angaben»
+  sample_data/suppliers/<Firma>.xlsx     what a supplier hands in: sheets «Antworten» and «Angaben»
   sample_data/suppliers/<Firma> - *.pdf  every Markdown file as PDF; the CVs listed under
                                          «Gescannt» become image-only PDFs, like a scan
-  sample_data/Zusammenfuehrung_und_Bewertung.xlsx
-      «Kriterien» and «Soll_Bewertung» (the answer key). The points in the answer key are
-      computed from «Prüfpunkte» with the rule in «Kriterien», the same rule step 2 uses.
+  sample_data/Soll_Bewertung.xlsx        the answer key: per supplier and index the points,
+                                         the reason, «Unsicher» and the checkpoints. The points
+                                         are computed from «Prüfpunkte» with the rule in
+                                         «Kriterien», the same code step 2 uses (rules.py).
 
-The workbook is written new, so sheets added by steps 1 and 3 are removed; run step 1 again.
+Testdaten.xlsx itself is only read. Run step 1 afterwards.
 
 Run:  uv run 00_create_sample_data.py
 """
@@ -45,10 +46,10 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from rules import parse_rule, points_for
+from rules import formula_points, parse_rule, points_for
 
 HERE = Path(__file__).resolve().parent
-WORKBOOK_NAME = "Zusammenfuehrung_und_Bewertung.xlsx"
+SOLL_NAME = "Soll_Bewertung.xlsx"
 SCAN_DPI = 110
 
 HEAD = PatternFill("solid", fgColor="D9E1F2")
@@ -185,14 +186,6 @@ def begruendung(checkpoints):
     return "\n".join(out)
 
 
-def formula_points(formula, value):
-    # "=IF([4.1]>=10,10,IF([4.1]>=6,7,...))" -> the points Excel will calculate for this value
-    for threshold, points in re.findall(r">=(\d+),(\d+)", formula):
-        if value >= int(threshold):
-            return int(points)
-    return 0
-
-
 def answer_key_rows(firma, kriterien, antworten, unsicher, pruefpunkte):
     kontext_for = {str(r[7]): r[0] for r in kriterien[1:] if r[7]}
     out = []
@@ -214,18 +207,14 @@ def answer_key_rows(firma, kriterien, antworten, unsicher, pruefpunkte):
     return out
 
 
-def answer_key_workbook(path, kriterien, soll_rows):
+def answer_key_workbook(path, soll_rows):
     wb = Workbook()
-    k = wb.active
-    k.title = "Kriterien"
-    for r in kriterien:
-        k.append(r)
-    sk = wb.create_sheet("Soll_Bewertung")
-    sk.append(["Schlüssel", "Firma", "Index", "Soll-Punkte", "Soll-Begründung", "Unsicher", "Soll-Prüfpunkte"])
-    for i, r in enumerate(soll_rows, start=2):
-        sk.append([f'=B{i}&"|"&C{i}'] + r)
-    style(k, [7, 10, 55, 90, 14, 60, 40, 12])
-    style(sk, [34, 28, 7, 11, 100, 9, 40])
+    ws = wb.active
+    ws.title = "Soll_Bewertung"
+    ws.append(["Firma", "Index", "Soll-Punkte", "Soll-Begründung", "Unsicher", "Soll-Prüfpunkte"])
+    for r in soll_rows:
+        ws.append(r)
+    style(ws, [28, 7, 11, 100, 9, 40])
     wb.save(path)
 
 
@@ -255,8 +244,8 @@ def main():
         supplier_excel(suppliers / f"{firma}.xlsx", a, kriterien, antworten[firma], [profil, *cvs.values()])
         soll_rows += answer_key_rows(firma, kriterien, antworten[firma], unsicher, pruefpunkte)
         print(f"  {firma}: Excel, Firmenprofil, 3 CVs" + (f" (gescannt: {', '.join(sorted(gescannt))})" if gescannt else ""))
-    answer_key_workbook(out / WORKBOOK_NAME, kriterien, soll_rows)
-    print(f"\nWritten: {len(anbieter)} suppliers in {suppliers}, answer key in {out / WORKBOOK_NAME}")
+    answer_key_workbook(out / SOLL_NAME, soll_rows)
+    print(f"\nWritten: {len(anbieter)} suppliers in {suppliers}/, answer key {out / SOLL_NAME}")
     print("Next: uv run 01_prepare_data.py")
 
 
