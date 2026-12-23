@@ -314,9 +314,21 @@ def summarize(rows, backend):
 
 # ---------- output ----------
 
+def models_line(args):
+    parts = []
+    for b in args.backends:
+        if b == "lmstudio":
+            parts.append(f"lmstudio = {args.lmstudio_model}")
+        elif b.startswith("claude"):
+            parts.append(f"{b} (effort {args.effort})")
+        else:
+            parts.append(b)
+    return ", ".join(parts)
+
+
 def write_report(rows, summaries, stamp, args):
     lines = [f"# Benchmark, {stamp}", "",
-             f"Data: {WORKBOOK.name} (synthetic). Claude effort: {args.effort}. "
+             f"Data: {WORKBOOK.name} (synthetic). Models: {models_line(args)}. "
              "Headline numbers leave out cases marked «unsicher» in the answer key.", "",
              "| Backend | Checkpoints correct | False pos. | False neg. | V checkpoints | Points exact | "
              "Mean abs. error | Quotes verbatim | Failed | Retries | s/case (median) | Cost USD | per 1000 cases |",
