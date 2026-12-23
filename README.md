@@ -3,7 +3,8 @@
 Public procurement teams read hundreds of pages of supplier answers, CVs and company profiles
 and score them against published criteria. This repository is a small, reproducible benchmark
 of one step of that work: **does a model find the evidence for each scoring checkpoint, and
-does it see the difference between a junior, a senior and a lead profile?**
+which model does it best, at what cost?** The results are also broken down by area and level
+(company, reference, S2, S3, S4).
 
 It compares a local model (served by LM Studio) with Claude models on the same synthetic
 tender. All data is synthetic, and the answer key is known for every checkpoint.
@@ -34,9 +35,10 @@ sample_data/suppliers/*.xlsx, *.pdf ►  01_prepare_data.py  ──►  sheet «
 Design choices:
 
 - **The model does not give points.** It only decides per checkpoint (Z = mandatory,
-  E = required, V = level-specific responsibility) whether the text proves it, with a verbatim
-  quote. The 10/7/3/0 points come from a rule in the workbook. That makes every score explainable
-  and lets the benchmark tell *where* a model went wrong.
+  E = required, V = level-specific responsibility) whether the text proves it, with a quote
+  that the benchmark checks against the source text. The 10/7/3/0 points come from a rule in the
+  workbook (sheet `Kriterien`, see below). That makes every score explainable and lets the
+  benchmark tell *where* a model went wrong.
 - **Same criteria for S2, S3 and S4.** Only the V checkpoint changes: S2 needs none, S3 needs own
   responsibility or guiding others, S4 additionally setting a standard. The same sentence
   (“supported the PO in prioritising with MoSCoW”) earns 7 points at S2, 10 at S3 only if the CV
@@ -48,6 +50,27 @@ Design choices:
 - **Traps on purpose**: French and Italian answers, planned instead of obtained certificates, a
   Scrum Master certificate instead of a Product Owner one, “participated” instead of “owned”,
   experience that only appears under hobbies, and context that must not be scored.
+
+## How the synthetic data was made
+
+1. **Plan first.** For each supplier and criterion, the checkpoints to be met were decided
+   first, for example Talwerk, S3, criterion A: `Z1=ja E1=ja E2=nein V1=ja`. The suppliers
+   differ on purpose: Brunner is weak, Nordstern and Talwerk are strong, Grauholz's S3 CV is a
+   scan, Lémanis and Ceresio answer in French and Italian.
+2. **Then the text.** Answers, company profiles and CVs were written so that exactly those
+   checkpoints are covered, with deliberate traps (an insurer is not public sector, a planned
+   certificate is not a certificate, “participated” is not “owned”).
+3. **Points from the rule.** The points are computed from the checkpoints with the same rule the
+   benchmark uses, e.g. `10: z1 e2 v1 | 7: z1 e1 v1 ; z1 e2 | 3: z1 ; e1`. The oracle run
+   reaching 100 % proves that this chain is consistent, not that the key is right.
+
+**Where the answer key is kept:** sheet `Soll_Bewertung` in
+`sample_data/Zusammenfuehrung_und_Bewertung.xlsx`, with the column “Soll-Prüfpunkte” (the plan),
+the points and the reason. Step 1 links them into the review sheet. The key was written by the
+same author as the data and has not been reviewed independently; two cases open to
+interpretation are marked «unsicher» and left out of the headline numbers. Where every model
+disagrees with the key, read the case: the text may be ambiguous. The generator scripts are not
+part of this repository.
 
 ## Run it
 
@@ -95,12 +118,12 @@ The workbook `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` starts with two s
 an Excel formula) and `Soll_Bewertung` (the answer key: per supplier and criterion, which checkpoints are met, the
 resulting points and the reason).
 
-How the answer key was made: for every supplier and criterion the checkpoints to be met were
-decided first, then the answers, profiles and CVs were written to match, and the points were
-computed from the checkpoints with the same rule the benchmark uses. The key was written by the
-same author as the data and has not been reviewed independently; two cases that are open to
-interpretation are marked «unsicher» and left out of the headline numbers. Where every model
-disagrees with the key, read the case: the text may be ambiguous.
+**Where the scoring rules are:** in `Kriterien`. Column D (“Bewertungslogik”) describes the
+checkpoints in words, column G (“Regel”) holds the machine-readable rule, and column F the Excel
+formula for rows scored without a model. A rule lists, from the top, the minimum number of met
+checkpoints per score; `;` means “or”. Criterion 1, `10: z2 e1 | 7: z2 ; z1 e1 | 3: z1`, reads:
+10 points for two Z and one E checkpoint, 7 for two Z or for one Z and one E, 3 for one Z,
+otherwise 0.
 
 ### Step 1 – `01_prepare_data.py`
 
@@ -111,7 +134,12 @@ Creates the sheet **`Zusammenfuehrung`** in the workbook (replaced on every run)
    with the supplier's name as heading.
 3. It fills each criterion row of that block from **three sources**:
    - **Punkte (Soll)** and **Begründung (Soll)**: formulas that look up the answer key in
-     `Soll_Bewertung`.
+     `Soll_Bewertung`. Example, cell D3:
+     `=IFERROR(INDEX(Soll_Bewertung!$D:$D,MATCH(D$1&"|"&$A3,Soll_Bewertung!$A:$A,0)),"")`
+     joins the supplier in the heading (D1, “Alpenrand IT-Services GmbH”) and the index (A3, “1”)
+     to the key `Alpenrand IT-Services GmbH|1`, finds that key in column A of `Soll_Bewertung`
+     (row 98) and shows its Soll-Punkte, 7. Change a point in `Soll_Bewertung` and the review
+     sheet follows.
    - **Antwort Anbieter (Excel)**: the supplier's answer from its own Excel file.
    - **Zusatzinformation (PDF)**: the text of the company profile (for company and reference
      criteria) or of the CV of the person offered at that level (for S2, S3, S4 criteria). A
