@@ -48,6 +48,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 
 import settings
+from rules import parse_rule, points_for
 
 CONFIG = settings.load()
 WORKBOOK_NAME = "Zusammenfuehrung_und_Bewertung.xlsx"
@@ -97,23 +98,6 @@ def norm_nr(v):
     if isinstance(v, float) and v.is_integer():
         v = int(v)
     return "" if v is None else str(v).strip()
-
-
-def parse_rule(text):
-    # "10: z1 e2 v1 | 7: z1 e1 v1 ; z1 e2 | 3: z1 ; e1" -> [(10, [{"z":1,"e":2,"v":1}]), ...]
-    rule = []
-    for part in text.split("|"):
-        points, alts = part.split(":")
-        rule.append((int(points), [{t[0]: int(t[1:]) for t in alt.split()} for alt in alts.split(";")]))
-    return rule
-
-
-def points_for(rule, met):
-    count = {k: sum(1 for c in met if c[0].lower() == k) for k in "zev"}
-    for points, alternatives in rule:
-        if any(all(count[k] >= n for k, n in alt.items()) for alt in alternatives):
-            return points
-    return 0
 
 
 def load_cases(only):

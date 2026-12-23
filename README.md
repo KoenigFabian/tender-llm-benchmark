@@ -18,6 +18,9 @@ can be checked.
 ## How it works
 
 ```
+sample_source/                      ►  00_create_sample_data.py  ──►  sample_data/
+(plan: Testdaten.xlsx, texts: *.md)      only to rebuild the sample tender
+
 sample_data/suppliers/*.xlsx, *.pdf ►  01_prepare_data.py  ──►  sheet «Zusammenfuehrung»
 (answers, company profiles, CVs)         merge + OCR              one row per criterion,
                                                                    four columns per company
@@ -50,6 +53,17 @@ Design choices:
 
 ## How the synthetic data was made
 
+Everything the sample tender is made of is in `sample_source/`, and `00_create_sample_data.py`
+turns it into `sample_data/`:
+
+- `sample_source/Testdaten.xlsx`: the criteria and rules (`Kriterien`), the suppliers and the
+  persons they offer (`Anbieter`), every answer as it appears in the supplier's Excel
+  (`Antworten`), and the plan (`Prüfpunkte`): per supplier, criterion and checkpoint whether it
+  is met, where the evidence is and the quote.
+- `sample_source/dokumente/*.md`: the company profiles and CVs as plain text, one file per PDF.
+
+The data was made in three steps:
+
 1. **Plan first.** For each supplier and criterion, the checkpoints to be met were decided
    first, for example Talwerk, S3, criterion A: `Z1=ja E1=ja E2=nein V1=ja`. The suppliers
    differ on purpose: Brunner is weak, Nordstern and Talwerk are strong, Grauholz's S3 CV is a
@@ -61,13 +75,16 @@ Design choices:
    benchmark uses, e.g. `10: z1 e2 v1 | 7: z1 e1 v1 ; z1 e2 | 3: z1 ; e1`. The oracle run
    reaching 100 % proves that this chain is consistent, not that the key is right.
 
-**Where the answer key is kept:** sheet `Soll_Bewertung` in
-`sample_data/Zusammenfuehrung_und_Bewertung.xlsx`, with the column “Soll-Prüfpunkte” (the plan),
-the points and the reason. Step 1 links them into the review sheet. The key was written by the
+**Where the answer key is kept:** the plan is the sheet `Prüfpunkte` in
+`sample_source/Testdaten.xlsx`. Step 0 turns it into the sheet `Soll_Bewertung` of
+`sample_data/Zusammenfuehrung_und_Bewertung.xlsx` (column “Soll-Prüfpunkte”, the computed points
+and the reason), and step 1 links that into the review sheet. The key was written by the
 same author as the data and has not been reviewed independently; two cases open to
 interpretation are marked «unsicher» and left out of the headline numbers. Where every model
-disagrees with the key, read the case: the text may be ambiguous. The generator scripts are not
-part of this repository.
+disagrees with the key, read the case: the text may be ambiguous.
+
+To change the sample tender, edit `sample_source/` and run `uv run 00_create_sample_data.py`.
+It rewrites `sample_data/` completely, so run step 1 afterwards.
 
 ## Run it
 
@@ -85,6 +102,7 @@ Every value is optional; a command-line option overrides it. For Claude, the sim
 `ANTHROPIC_API_KEY` works too.
 
 ```bash
+uv run 00_create_sample_data.py              # optional: rebuild sample_data/ from sample_source/
 uv run 01_prepare_data.py                    # builds the sheet «Zusammenfuehrung»
 uv run 02_run_benchmark.py oracle            # checks the pipeline: must be 100 %
 uv run 02_run_benchmark.py oracle lmstudio claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5   # all in one report
@@ -119,6 +137,20 @@ formula for rows scored without a model. A rule lists, from the top, the minimum
 checkpoints per score; `;` means “or”. Criterion 1, `10: z2 e1 | 7: z2 ; z1 e1 | 3: z1`, reads:
 10 points for two Z and one E checkpoint, 7 for two Z or for one Z and one E, 3 for one Z,
 otherwise 0.
+
+### Step 0 – `00_create_sample_data.py` (sample data only)
+
+Builds `sample_data/` from `sample_source/`. Skip it for a real tender, where the suppliers
+deliver these files.
+
+1. Per supplier one Excel file with the sheets **`Antworten`** (index, criterion, answer) and
+   **`Angaben`** (company, town, the persons offered for S2, S3, S4, attachments).
+2. Every Markdown file in `sample_source/dokumente/` as a PDF. CVs marked as scanned in
+   `Anbieter` are turned into image-only PDFs, so step 1 has to use OCR.
+3. The workbook with **`Kriterien`** (copied) and **`Soll_Bewertung`**: one row per supplier and
+   criterion, with the points computed from `Prüfpunkte` by the rule in `Kriterien`
+   (`rules.py`, the same code step 2 uses), the reason with the quotes, the «unsicher» flag and
+   the checkpoints as `Z1=ja E1=nein …`.
 
 ### Step 1 – `01_prepare_data.py`
 
@@ -179,11 +211,15 @@ model, replaced when run again):
 
 | Path | Content |
 |---|---|
+| `00_create_sample_data.py` | Step 0, sample data only: build `sample_data/` from `sample_source/` |
 | `01_prepare_data.py` | Step 1: merge supplier Excel files and PDFs into one review sheet |
 | `02_run_benchmark.py` | Step 2: score with one or more models, compare with the answer key |
 | `03_write_scores.py` | Step 3: write the scores and reasoning of the model you pick into the workbook, next to the expected points |
 | `install-mac.sh`, `install-wsl.sh` | one-time install of the system tools |
+| `rules.py` | the scoring rule (checkpoints to points), shared by steps 0 and 2 |
 | `settings.py`, `config.example.toml` | reads your local `config.toml` (not committed); the example shows every setting |
+| `sample_source/Testdaten.xlsx` | the plan of the synthetic tender: criteria, suppliers, answers, checkpoints |
+| `sample_source/dokumente/` | company profiles and CVs as Markdown, one file per PDF |
 | `sample_data/suppliers/` | 10 synthetic suppliers: answers (Excel), company profile and three CVs each (PDF) |
 | `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` | criteria and scoring rules (`Kriterien`), answer key (`Soll_Bewertung`); step 1 adds the merged sheet |
 | `sample_results/` | benchmark reports on the synthetic data |
