@@ -71,10 +71,8 @@ part of this repository.
 
 ## Run it
 
-Requirements: [uv](https://docs.astral.sh/uv/) and, for the scanned CV, Tesseract
-(macOS: `brew install tesseract tesseract-lang`; Linux/WSL:
-`sudo apt install tesseract-ocr tesseract-ocr-deu`).
-Without it, step 1 warns and the scanned CV stays empty.
+Install the system tools once with `./install-mac.sh` or `./install-wsl.sh` (uv, Tesseract for
+OCR, and the `ant` CLI). Python packages are installed by `uv run` automatically.
 
 Settings live in `config.toml`, which is in `.gitignore` and never committed:
 
@@ -184,6 +182,7 @@ model, replaced when run again):
 | `01_prepare_data.py` | Step 1: merge supplier Excel files and PDFs into one review sheet |
 | `02_run_benchmark.py` | Step 2: score with one or more models, compare with the answer key |
 | `03_write_scores.py` | Step 3: write the scores and reasoning of the model you pick into the workbook, next to the expected points |
+| `install-mac.sh`, `install-wsl.sh` | one-time install of the system tools |
 | `settings.py`, `config.example.toml` | reads your local `config.toml` (not committed); the example shows every setting |
 | `sample_data/suppliers/` | 10 synthetic suppliers: answers (Excel), company profile and three CVs each (PDF) |
 | `sample_data/Zusammenfuehrung_und_Bewertung.xlsx` | criteria and scoring rules (`Kriterien`), answer key (`Soll_Bewertung`); step 1 adds the merged sheet |
